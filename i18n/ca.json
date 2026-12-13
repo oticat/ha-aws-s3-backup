@@ -1,0 +1,62 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "El dispositiu ja està configurat"
+    },
+    "error": {
+      "cannot_connect": "No es pot connectar amb el punt de connexió",
+      "credentials_required": "Cal l'identificador de la clau d'accés i la clau d'accés secreta si no es fan servir les credencials AWS per defecte.",
+      "invalid_bucket_name": "El nom del dipòsit no és vàlid",
+      "invalid_credentials": "No es pot accedir al dipòsit amb les credencials configurades.",
+      "invalid_endpoint_url": "L'URL del punt de connexió no és vàlid. Assegura't que sigui un URL vàlid d'AWS S3."
+    },
+    "step": {
+      "user": {
+        "data": {
+          "access_key_id": "Identificador de la clau d'accés",
+          "bucket": "Nom del dipòsit",
+          "endpoint_url": "URL del punt de connexió",
+          "prefix": "Prefix",
+          "secret_access_key": "Clau d'accés secreta",
+          "use_default_credentials": "Fes servir les credencials AWS per defecte"
+        },
+        "data_description": {
+          "access_key_id": "Identificador de la clau d'accés per connectar amb l'API d'AWS S3. No cal si es fan servir les credencials AWS per defecte.",
+          "bucket": "El dipòsit ha d'existir i les credencials han de permetre-hi escriure.",
+          "endpoint_url": "URL del punt de connexió que es passa a la [sessió de Boto3]({boto3_docs_url}). Els [punts de connexió d'AWS S3]({aws_s3_docs_url}) segons la regió són a la documentació d'AWS.",
+          "prefix": "Carpeta o prefix on es desen les còpies de seguretat, per exemple `backups`",
+          "secret_access_key": "Clau d'accés secreta per connectar amb l'API d'AWS S3. No cal si es fan servir les credencials AWS per defecte.",
+          "use_default_credentials": "Deixa que Boto3 resolgui les credencials de l'entorn en lloc de desar-ne un joc: variables d'entorn, fitxer de credencials compartit, perfil d'instància EC2 o rol de contenidor."
+        },
+        "title": "Afegeix un dipòsit d'AWS S3"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "backups_size": {
+        "name": "Mida total de les còpies de seguretat"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "No es pot connectar amb el punt de connexió"
+    },
+    "credentials_unavailable": {
+      "message": "No s'han pogut obtenir les credencials d'AWS de l'entorn. És possible que la font de credencials no estigui disponible temporalment."
+    },
+    "error_fetching_data": {
+      "message": "Error en obtenir les dades"
+    },
+    "invalid_bucket_name": {
+      "message": "El nom del dipòsit no és vàlid"
+    },
+    "invalid_credentials": {
+      "message": "No es pot accedir al dipòsit amb les credencials configurades."
+    },
+    "invalid_endpoint_url": {
+      "message": "L'URL del punt de connexió no és vàlid. Assegura't que sigui un URL vàlid d'AWS S3."
+    }
+  }
+}
