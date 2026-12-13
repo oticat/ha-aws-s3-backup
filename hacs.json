@@ -1,4 +1,5 @@
 {
   "name": "AWS S3 Backup",
+  "homeassistant": "2026.12.0",
   "render_readme": true
 }

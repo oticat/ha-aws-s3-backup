@@ -1,55 +1,58 @@
 """Config flow for the AWS S3 integration."""
 
-from __future__ import annotations
+from typing import Any, override
+from urllib.parse import urlparse
 
-import re
-from typing import Any
-
+from aiobotocore.config import AioConfig
 from aiobotocore.session import AioSession
 from botocore.exceptions import (
-    BotoCoreError,
     ClientError,
     ConnectionError,
+    CredentialRetrievalError,
     NoCredentialsError,
-    NoRegionError,
     ParamValidationError,
+    PartialCredentialsError,
 )
-import voluptuous as vol
+import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_PREFIX
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
 from .const import (
+    AWS_DOMAIN,
     CONF_ACCESS_KEY_ID,
     CONF_BUCKET,
     CONF_ENDPOINT_URL,
-    CONF_PREFIX,
     CONF_SECRET_ACCESS_KEY,
-    CONF_USE_IAM_ROLE,
+    CONF_USE_DEFAULT_CREDENTIALS,
     DEFAULT_ENDPOINT_URL,
     DESCRIPTION_AWS_S3_DOCS_URL,
     DESCRIPTION_BOTO3_DOCS_URL,
-    DESCRIPTION_DOCS_URL,
     DOMAIN,
 )
+from .helpers import is_transient_error
 
-STEP_USER_DATA_SCHEMA = vol.Schema(
+STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_USE_IAM_ROLE, default=False): bool,
-        vol.Optional(CONF_ACCESS_KEY_ID): cv.string,
-        vol.Optional(CONF_SECRET_ACCESS_KEY): TextSelector(
+        probatio.Optional(
+            CONF_USE_DEFAULT_CREDENTIALS, default=False
+        ): BooleanSelector(),
+        probatio.Optional(CONF_ACCESS_KEY_ID): cv.string,
+        probatio.Optional(probatio.Secret(CONF_SECRET_ACCESS_KEY)): TextSelector(
             config=TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
-        vol.Required(CONF_BUCKET): cv.string,
-        vol.Required(CONF_ENDPOINT_URL, default=DEFAULT_ENDPOINT_URL): TextSelector(
-            config=TextSelectorConfig(type=TextSelectorType.URL)
-        ),
-        vol.Optional(CONF_PREFIX, default=""): cv.string,
+        probatio.Required(CONF_BUCKET): cv.string,
+        probatio.Required(
+            CONF_ENDPOINT_URL, default=DEFAULT_ENDPOINT_URL
+        ): TextSelector(config=TextSelectorConfig(type=TextSelectorType.URL)),
+        probatio.Optional(CONF_PREFIX, default=""): cv.string,
     }
 )
 
@@ -57,6 +60,7 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
 class S3ConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow."""
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -64,9 +68,9 @@ class S3ConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            use_iam_role = user_input.get(CONF_USE_IAM_ROLE, False)
+            use_default_credentials = user_input[CONF_USE_DEFAULT_CREDENTIALS]
             normalized_prefix = user_input.get(CONF_PREFIX, "").strip("/")
-
+            # Check for existing entries, treating missing prefix as empty
             for entry in self._async_current_entries(include_ignore=False):
                 entry_prefix = (entry.data.get(CONF_PREFIX) or "").strip("/")
                 if (
@@ -77,52 +81,65 @@ class S3ConfigFlow(ConfigFlow, domain=DOMAIN):
                 ):
                     return self.async_abort(reason="already_configured")
 
-            if not use_iam_role and (
-                not user_input.get(CONF_ACCESS_KEY_ID)
-                or not user_input.get(CONF_SECRET_ACCESS_KEY)
+            hostname = urlparse(user_input[CONF_ENDPOINT_URL]).hostname
+            if not hostname or not hostname.endswith(AWS_DOMAIN):
+                errors[CONF_ENDPOINT_URL] = "invalid_endpoint_url"
+            elif not use_default_credentials and not (
+                user_input.get(CONF_ACCESS_KEY_ID)
+                and user_input.get(CONF_SECRET_ACCESS_KEY)
             ):
                 errors["base"] = "credentials_required"
             else:
                 try:
                     session = AioSession()
-                    endpoint_url = user_input.get(CONF_ENDPOINT_URL) or None
-                    client_kwargs: dict[str, Any] = {"endpoint_url": endpoint_url}
-                    if endpoint_url:
-                        m = re.search(r's3[.\-]([a-z0-9\-]+)\.amazonaws\.com', endpoint_url)
-                        if m:
-                            client_kwargs["region_name"] = m.group(1)
-                    if not use_iam_role:
-                        client_kwargs["aws_access_key_id"] = user_input[CONF_ACCESS_KEY_ID]
-                        client_kwargs["aws_secret_access_key"] = user_input[CONF_SECRET_ACCESS_KEY]
-
+                    client_kwargs: dict[str, Any] = {
+                        "endpoint_url": user_input.get(CONF_ENDPOINT_URL),
+                        "config": AioConfig(warm_up_loader_caches=True),
+                    }
+                    if not use_default_credentials:
+                        client_kwargs["aws_secret_access_key"] = user_input[
+                            CONF_SECRET_ACCESS_KEY
+                        ]
+                        client_kwargs["aws_access_key_id"] = user_input[
+                            CONF_ACCESS_KEY_ID
+                        ]
                     async with session.create_client("s3", **client_kwargs) as client:
                         await client.head_bucket(Bucket=user_input[CONF_BUCKET])
-                except (ClientError, NoCredentialsError):
+                except ClientError as err:
+                    errors["base"] = (
+                        "cannot_connect"
+                        if is_transient_error(err)
+                        else "invalid_credentials"
+                    )
+                except NoCredentialsError, PartialCredentialsError:
                     errors["base"] = "invalid_credentials"
+                except CredentialRetrievalError:
+                    errors["base"] = "cannot_connect"
                 except ParamValidationError as err:
                     if "Invalid bucket name" in str(err):
                         errors[CONF_BUCKET] = "invalid_bucket_name"
                 except ValueError:
                     errors[CONF_ENDPOINT_URL] = "invalid_endpoint_url"
-                except (ConnectionError, NoRegionError, BotoCoreError):
+                except ConnectionError:
                     errors[CONF_ENDPOINT_URL] = "cannot_connect"
                 else:
-                    data: dict[str, Any] = {
-                        CONF_USE_IAM_ROLE: use_iam_role,
-                        CONF_BUCKET: user_input[CONF_BUCKET],
-                        CONF_ENDPOINT_URL: user_input.get(CONF_ENDPOINT_URL) or None,
-                    }
-                    if not use_iam_role:
-                        data[CONF_ACCESS_KEY_ID] = user_input[CONF_ACCESS_KEY_ID]
-                        data[CONF_SECRET_ACCESS_KEY] = user_input[CONF_SECRET_ACCESS_KEY]
-                    if normalized_prefix:
+                    data = dict(user_input)
+                    if use_default_credentials:
+                        # Credentials are resolved at runtime, nothing to store
+                        data.pop(CONF_ACCESS_KEY_ID, None)
+                        data.pop(CONF_SECRET_ACCESS_KEY, None)
+                    else:
+                        # Do not persist default values
+                        data.pop(CONF_USE_DEFAULT_CREDENTIALS)
+                    if not normalized_prefix:
+                        # Do not persist empty optional values
+                        data.pop(CONF_PREFIX, None)
+                    else:
                         data[CONF_PREFIX] = normalized_prefix
 
                     title = user_input[CONF_BUCKET]
                     if normalized_prefix:
                         title = f"{title} - {normalized_prefix}"
-                    if use_iam_role:
-                        title = f"{title} (IAM role)"
 
                     return self.async_create_entry(title=title, data=data)
 
@@ -133,7 +150,6 @@ class S3ConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
             description_placeholders={
-                "docs_url": DESCRIPTION_DOCS_URL,
                 "aws_s3_docs_url": DESCRIPTION_AWS_S3_DOCS_URL,
                 "boto3_docs_url": DESCRIPTION_BOTO3_DOCS_URL,
             },

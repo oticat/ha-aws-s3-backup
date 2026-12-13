@@ -1,14 +1,28 @@
 {
   "domain": "aws_s3",
   "name": "AWS S3",
-  "codeowners": ["@txtmode"],
+  "categories": [
+    "computers_network.cloud_developer_tools"
+  ],
+  "codeowners": [
+    "@txtmode"
+  ],
   "config_flow": true,
-  "dependencies": ["backup"],
+  "connectivity": [
+    "cloud"
+  ],
+  "dependencies": [
+    "backup"
+  ],
   "documentation": "https://github.com/txtmode/ha-aws-s3-backup",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "loggers": ["aiobotocore"],
-  "quality_scale": "bronze",
-  "requirements": ["aiobotocore>=2.21.1"],
+  "loggers": [
+    "aiobotocore"
+  ],
+  "requirements": [
+    "aiobotocore==3.10.0"
+  ],
+  "issue_tracker": "https://github.com/txtmode/ha-aws-s3-backup/issues",
   "version": "1.0.0"
 }
