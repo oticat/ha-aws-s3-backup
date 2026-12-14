@@ -207,7 +207,16 @@ def build(core_root: Path, version: str) -> dict[str, bytes]:
         manifest.pop(key, None)
     manifest.update(MANIFEST_OVERLAY)
     manifest["version"] = version
-    files["manifest.json"] = dump_json(manifest)
+    # hassfest: a custom integration must not pin a package Home Assistant
+    # depends on, or installing it fights core's own version
+    manifest["requirements"] = [
+        requirement.replace("==", ">=")
+        for requirement in manifest.get("requirements", [])
+    ]
+    # hassfest: domain, name, then alphabetical
+    ordered = {"domain": manifest.pop("domain"), "name": manifest.pop("name")}
+    ordered.update(sorted(manifest.items()))
+    files["manifest.json"] = dump_json(ordered)
 
     # Translations: core resolves `[%key:...%]` at build time, so do it here.
     strings = json.loads(strings_text)

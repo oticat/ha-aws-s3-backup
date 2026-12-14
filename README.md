@@ -153,8 +153,9 @@ scripts/sync.sh --core ~/git/home-assistant-core
 ## Notes
 
 - Translations ship in English and Catalan; other languages fall back to English.
-- `requirements` mirrors core's `aiobotocore` pin exactly (`aiobotocore==3.10.0`),
-  so upgrading Home Assistant and upgrading this integration move together.
+- `requirements` is `aiobotocore>=3.10.0`. Hassfest forbids pinning a package Home
+  Assistant depends on, and a floor lets it follow along when Home Assistant
+  bumps it.
 - The config flow accepts the old `use_iam_role` key from entries created by
   earlier builds of this fork.
 - The Marketplace catalog does not accept integrations that replace a core
