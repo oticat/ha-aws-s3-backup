@@ -34,7 +34,7 @@ from pathlib import Path
 SOURCE_DOMAIN = "aws_s3"
 DOMAIN = "aws_s3_role"
 NAME = "AWS S3 Role"
-REPO_URL = "https://github.com/txtmode/ha-aws-s3-backup"
+REPO_URL = "https://github.com/oticat/ha-aws-s3-backup"
 CODEOWNERS = ["@txtmode"]
 
 ROOT = Path(__file__).resolve().parents[1]

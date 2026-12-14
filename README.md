@@ -1,6 +1,6 @@
 # AWS S3 Role for Home Assistant
 
-[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=txtmode&repository=ha-aws-s3-backup&category=integration)
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=oticat&repository=ha-aws-s3-backup&category=integration)
 
 A fork of Home Assistant's built-in [`aws_s3`](https://www.home-assistant.io/integrations/aws_s3)
 integration that authenticates with the **default AWS credential chain**
@@ -37,7 +37,7 @@ core one. A separate domain solves both.
 
 ### Marketplace (Home Assistant 2026.11 and newer)
 
-Use the link badge above, or add `https://github.com/txtmode/ha-aws-s3-backup`
+Use the link badge above, or add `https://github.com/oticat/ha-aws-s3-backup`
 as a custom repository in **Settings → Devices & services → Marketplace**.
 Install **AWS S3 Role**, then restart Home Assistant. When it is in the
 catalog, it can be installed from the store without adding a repository.
@@ -45,7 +45,7 @@ catalog, it can be installed from the store without adding a repository.
 ### HACS (before 2026.11)
 
 HACS → Integrations → ⋮ → **Custom repositories**, add
-`https://github.com/txtmode/ha-aws-s3-backup` as an **Integration**, install and
+`https://github.com/oticat/ha-aws-s3-backup` as an **Integration**, install and
 restart.
 
 ### Manual

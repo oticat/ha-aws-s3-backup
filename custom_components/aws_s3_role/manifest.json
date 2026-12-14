@@ -14,15 +14,15 @@
   "dependencies": [
     "backup"
   ],
-  "documentation": "https://github.com/txtmode/ha-aws-s3-backup",
+  "documentation": "https://github.com/oticat/ha-aws-s3-backup",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/txtmode/ha-aws-s3-backup/issues",
+  "issue_tracker": "https://github.com/oticat/ha-aws-s3-backup/issues",
   "loggers": [
     "aiobotocore"
   ],
   "requirements": [
     "aiobotocore>=3.10.0"
   ],
-  "version": "2.0.1"
+  "version": "2.0.2"
 }
