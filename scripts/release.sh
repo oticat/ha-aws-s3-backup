@@ -20,8 +20,13 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' \
-  custom_components/aws_s3/manifest.json)
+version=$(python3 -c '
+import glob, json, sys
+paths = glob.glob("custom_components/*/manifest.json")
+if len(paths) != 1:
+    sys.exit(f"expected one integration, found {paths}")
+print(json.load(open(paths[0]))["version"])
+')
 tag="v$version"
 
 if git rev-parse "$tag" >/dev/null 2>&1; then
