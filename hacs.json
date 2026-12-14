@@ -1,5 +1,5 @@
 {
-  "name": "AWS S3 Backup",
-  "homeassistant": "2026.12.0",
+  "name": "AWS S3 Role",
+  "homeassistant": "2026.11.0",
   "render_readme": true
 }

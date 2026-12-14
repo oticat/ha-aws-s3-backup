@@ -1,7 +1,7 @@
 From 2bcabbca36fe30c02c92f86215f38cb2dffc1733 Mon Sep 17 00:00:00 2001
 From: txtmode <agusti.rivero@neptune-software.com>
 Date: Mon, 14 Dec 2026 09:39:28 +0100
-Subject: [PATCH 2/2] Resolve the region from the endpoint and accept the old
+Subject: [PATCH 2/3] Resolve the region from the endpoint and accept the old
  key name
 
 The region was left to botocore, which on an EC2 or ECS instance means a

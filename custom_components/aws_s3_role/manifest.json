@@ -1,6 +1,6 @@
 {
-  "domain": "aws_s3",
-  "name": "AWS S3",
+  "domain": "aws_s3_role",
+  "name": "AWS S3 Role",
   "categories": [
     "computers_network.cloud_developer_tools"
   ],
@@ -24,5 +24,5 @@
     "aiobotocore==3.10.0"
   ],
   "issue_tracker": "https://github.com/txtmode/ha-aws-s3-backup/issues",
-  "version": "1.0.0"
+  "version": "2.0.0"
 }

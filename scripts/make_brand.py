@@ -14,7 +14,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BRAND = ROOT / "brand"
+BRAND = ROOT / "custom_components" / "aws_s3_role" / "brand"
 
 BLUE = (3, 169, 244)
 WHITE = (255, 255, 255)

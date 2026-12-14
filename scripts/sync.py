@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""Regenerate ``custom_components/aws_s3`` from a patched Home Assistant core tree.
+"""Regenerate `custom_components/aws_s3_role` from a patched core tree.
 
 The integration this repository ships is a *build artifact*. It is the
 ``aws_s3`` integration from ``home-assistant/core`` with ``patches/*.patch``
-applied, plus the three things a core integration does not need and a custom
-one does:
+applied, published under its own domain so it can live next to the built-in
+``aws_s3`` integration instead of replacing it. On top of the patches it gets
+three things from here:
 
-* ``version`` in ``manifest.json`` (HACS and Home Assistant both require it),
+* a different ``domain`` (``aws_s3_role``) and display name,
+* default AWS credentials as the *default* (the patch ships the option off so it
+  stays a plain upstream feature; the fork flips the constant),
 * resolved translations (``[%key:...%]`` references are resolved by hassfest at
-  build time in core, and there is no hassfest here),
-* brand assets, hand-written Catalan translations and repository metadata.
+  build time in core, and there is no hassfest here), brand assets, hand-written
+  Catalan translations, the manifest metadata HACS needs and ``version``.
 
-Never edit ``custom_components/aws_s3`` by hand -- run this script against a
-core checkout that has the patches applied::
+Never edit ``custom_components/aws_s3_role`` by hand -- run this script against
+a core checkout that has the patches applied::
 
     scripts/sync.py --core ~/git/home-assistant-core
 
-Pass ``--check`` to verify the checked-in output is up to date without writing
+Pass ``--check`` to verify the checked-out output is up to date without writing
 anything (used by CI).
 """
 
@@ -28,7 +31,9 @@ import re
 import sys
 from pathlib import Path
 
-DOMAIN = "aws_s3"
+SOURCE_DOMAIN = "aws_s3"
+DOMAIN = "aws_s3_role"
+NAME = "AWS S3 Role"
 REPO_URL = "https://github.com/txtmode/ha-aws-s3-backup"
 CODEOWNERS = ["@txtmode"]
 
@@ -47,11 +52,29 @@ KEY_REF = re.compile(r"\[%key:([^%]+?)%\]")
 
 # Overlay keys: repository-owned values that must win over core's manifest.
 MANIFEST_OVERLAY = {
+    "domain": DOMAIN,
+    "name": NAME,
     "documentation": REPO_URL,
     "issue_tracker": f"{REPO_URL}/issues",
     "codeowners": CODEOWNERS,
 }
 MANIFEST_DROP = {"quality_scale"}
+
+# Forks of upstream constants, asserted to occur exactly once so that an
+# upstream rename fails loudly instead of silently shipping the wrong domain.
+CONST_TRANSFORMS = (
+    (
+        f'DOMAIN: Final = "{SOURCE_DOMAIN}"',
+        f'DOMAIN: Final = "{DOMAIN}"',
+    ),
+    (
+        "DEFAULT_USE_DEFAULT_CREDENTIALS = False",
+        "DEFAULT_USE_DEFAULT_CREDENTIALS = True",
+    ),
+)
+STRING_TRANSFORMS = (
+    (f"component::{SOURCE_DOMAIN}::", f"component::{DOMAIN}::"),
+)
 
 
 def fail(message: str) -> None:
@@ -84,6 +107,16 @@ def lookup(tree: dict, parts: list[str], origin: str):
             fail(f"unresolvable translation reference {origin}")
         node = node[part]
     return node
+
+
+def apply(text: str, transforms: tuple[tuple[str, str], ...], label: str) -> str:
+    """Apply replacements that must each match exactly once."""
+    for old, new in transforms:
+        count = text.count(old)
+        if count != 1:
+            fail(f"{label}: expected one {old!r}, found {count}")
+        text = text.replace(old, new)
+    return text
 
 
 def resolve(value, component: dict, core: dict, depth: int = 0):
@@ -144,7 +177,7 @@ def current_version() -> str:
 
 def build(core_root: Path, version: str) -> dict[str, bytes]:
     """Return the component files that should be on disk, as name -> bytes."""
-    component = core_root / "homeassistant" / "components" / DOMAIN
+    component = core_root / "homeassistant" / "components" / SOURCE_DOMAIN
     if not component.is_dir():
         fail(f"{component} does not exist (is --core a home-assistant/core checkout?)")
 
@@ -155,9 +188,17 @@ def build(core_root: Path, version: str) -> dict[str, bytes]:
         if path.suffix in COPY_SUFFIXES or path.name in COPY_NAMES:
             files[path.name] = path.read_bytes()
 
-    for required in ("manifest.json", "strings.json"):
+    for required in ("manifest.json", "strings.json", "const.py"):
         if required not in files:
             fail(f"{component} has no {required}")
+
+    # Fork transforms: our own domain and our own default.
+    files["const.py"] = apply(
+        files["const.py"].decode(), CONST_TRANSFORMS, "const.py"
+    ).encode()
+    strings_text = files["strings.json"].decode()
+    for old, new in STRING_TRANSFORMS:
+        strings_text = strings_text.replace(old, new)
 
     # Manifest: repository-owned values, an explicit version, and no quality
     # scale (that describes the core integration, not this build of it).
@@ -169,7 +210,7 @@ def build(core_root: Path, version: str) -> dict[str, bytes]:
     files["manifest.json"] = dump_json(manifest)
 
     # Translations: core resolves `[%key:...%]` at build time, so do it here.
-    strings = read_json(component / "strings.json")
+    strings = json.loads(strings_text)
     core_strings = read_json(core_root / "homeassistant" / "strings.json")
     english = resolve(strings, strings, core_strings)
     translations = {"en": english}

@@ -1,0 +1,113 @@
+From 6894f42d8a90ff966a781dbc823c1bc7dbc3d6b9 Mon Sep 17 00:00:00 2001
+From: txtmode <agusti.rivero@neptune-software.com>
+Date: Mon, 14 Dec 2026 11:42:26 +0100
+Subject: [PATCH 3/3] Always store the option and make the default overridable
+
+The flow used to omit use_default_credentials when it was off, which made the
+absence of the key mean 'static credentials'. A build that ships default
+credentials as the default would then read those existing static-key entries
+as default-credentials ones and lose their keys.
+
+Store the flag always, and read a missing flag (entries created before it
+existed) as DEFAULT_USE_DEFAULT_CREDENTIALS. The default stays False here; a
+fork can change the constant without touching the logic.
+
+diff --git a/homeassistant/components/aws_s3/config_flow.py b/homeassistant/components/aws_s3/config_flow.py
+index 6f477842ae9..a0f78db31b5 100644
+--- a/homeassistant/components/aws_s3/config_flow.py
++++ b/homeassistant/components/aws_s3/config_flow.py
+@@ -35,6 +35,7 @@ from .const import (
+     CONF_SECRET_ACCESS_KEY,
+     CONF_USE_DEFAULT_CREDENTIALS,
+     DEFAULT_ENDPOINT_URL,
++    DEFAULT_USE_DEFAULT_CREDENTIALS,
+     DESCRIPTION_AWS_S3_DOCS_URL,
+     DESCRIPTION_BOTO3_DOCS_URL,
+     DOMAIN,
+@@ -44,7 +45,7 @@ from .helpers import is_transient_error, region_from_endpoint
+ STEP_USER_DATA_SCHEMA = probatio.Schema(
+     {
+         probatio.Optional(
+-            CONF_USE_DEFAULT_CREDENTIALS, default=False
++            CONF_USE_DEFAULT_CREDENTIALS, default=DEFAULT_USE_DEFAULT_CREDENTIALS
+         ): BooleanSelector(),
+         probatio.Optional(CONF_ACCESS_KEY_ID): cv.string,
+         probatio.Optional(probatio.Secret(CONF_SECRET_ACCESS_KEY)): TextSelector(
+@@ -140,9 +141,8 @@ class S3ConfigFlow(ConfigFlow, domain=DOMAIN):
+                         # Credentials are resolved at runtime, nothing to store
+                         data.pop(CONF_ACCESS_KEY_ID, None)
+                         data.pop(CONF_SECRET_ACCESS_KEY, None)
+-                    else:
+-                        # Do not persist default values
+-                        data.pop(CONF_USE_DEFAULT_CREDENTIALS)
++                    # The flag itself is always stored, so a build that ships a
++                    # different default does not reinterpret existing entries
+                     if not normalized_prefix:
+                         # Do not persist empty optional values
+                         data.pop(CONF_PREFIX, None)
+diff --git a/homeassistant/components/aws_s3/const.py b/homeassistant/components/aws_s3/const.py
+index 21b21b1bb65..dc46b342b89 100644
+--- a/homeassistant/components/aws_s3/const.py
++++ b/homeassistant/components/aws_s3/const.py
+@@ -12,6 +12,8 @@ CONF_SECRET_ACCESS_KEY = "secret_access_key"
+ CONF_ENDPOINT_URL = "endpoint_url"
+ CONF_BUCKET = "bucket"
+ CONF_USE_DEFAULT_CREDENTIALS = "use_default_credentials"
++# Subclasses of this integration may ship a different default
++DEFAULT_USE_DEFAULT_CREDENTIALS = False
+ # Deprecated: earlier builds of this fork called the option `use_iam_role`, so
+ # entries created by them still carry this key. Setup accepts it as an alias.
+ CONF_USE_IAM_ROLE = "use_iam_role"
+diff --git a/homeassistant/components/aws_s3/helpers.py b/homeassistant/components/aws_s3/helpers.py
+index c0d7bad074b..906a42cf7c0 100644
+--- a/homeassistant/components/aws_s3/helpers.py
++++ b/homeassistant/components/aws_s3/helpers.py
+@@ -11,7 +11,11 @@ from botocore.exceptions import ClientError
+ 
+ from homeassistant.components.backup import AgentBackup
+ 
+-from .const import CONF_USE_DEFAULT_CREDENTIALS, CONF_USE_IAM_ROLE
++from .const import (
++    CONF_USE_DEFAULT_CREDENTIALS,
++    CONF_USE_IAM_ROLE,
++    DEFAULT_USE_DEFAULT_CREDENTIALS,
++)
+ 
+ _LOGGER = logging.getLogger(__name__)
+ 
+@@ -46,7 +50,10 @@ def use_default_credentials(data: Mapping[str, Any]) -> bool:
+     the same option, so it is accepted as a deprecated alias.
+     """
+     return bool(
+-        data.get(CONF_USE_DEFAULT_CREDENTIALS, data.get(CONF_USE_IAM_ROLE, False))
++        data.get(
++            CONF_USE_DEFAULT_CREDENTIALS,
++            data.get(CONF_USE_IAM_ROLE, DEFAULT_USE_DEFAULT_CREDENTIALS),
++        )
+     )
+ 
+ # Error codes of failures that are worth retrying
+diff --git a/tests/components/aws_s3/const.py b/tests/components/aws_s3/const.py
+index afa5900c26c..a118ea4c9b7 100644
+--- a/tests/components/aws_s3/const.py
++++ b/tests/components/aws_s3/const.py
+@@ -16,6 +16,7 @@ CONFIG_ENTRY_DATA = {
+     CONF_SECRET_ACCESS_KEY: "TestTestTestTestTestTestTestTestTestTest",
+     CONF_ENDPOINT_URL: "https://s3.eu-south-1.amazonaws.com",
+     CONF_BUCKET: "test",
++    CONF_USE_DEFAULT_CREDENTIALS: False,
+ }
+ 
+ # What users submit to the flow (can include empty prefix)
+diff --git a/tests/components/aws_s3/snapshots/test_diagnostics.ambr b/tests/components/aws_s3/snapshots/test_diagnostics.ambr
+index f68f7d4e67f..70280a184ef 100644
+--- a/tests/components/aws_s3/snapshots/test_diagnostics.ambr
++++ b/tests/components/aws_s3/snapshots/test_diagnostics.ambr
+@@ -29,6 +29,7 @@
+       'bucket': 'test',
+       'endpoint_url': 'https://s3.eu-south-1.amazonaws.com',
+       'secret_access_key': '**REDACTED**',
++      'use_default_credentials': False,
+     }),
+     'coordinator_data': dict({
+       'all_backups_size': 1048576,
