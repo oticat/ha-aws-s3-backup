@@ -30,9 +30,13 @@ So it lives here instead, as a patched copy of the core integration.
 `homeassistant/components/aws_s3` from `home-assistant/core` with
 `patches/*.patch` applied, plus the packaging a custom integration needs
 (`version` in the manifest, resolved translations, brand assets). The patch
-itself is one reviewed upstream-style commit: `__init__.py` and `config_flow.py`
-carry the feature, `helpers.py` classifies transient credential errors, and the
-rest are the fixes that came out of review.
+itself is two upstream-style commits: `__init__.py` and `config_flow.py` carry
+the feature, `helpers.py` classifies transient credential errors, and the rest
+are the fixes that came out of review. The second commit derives the region
+from the endpoint URL instead of a metadata service lookup, retries the
+botocore failures that are not a configuration problem, and keeps accepting
+`use_iam_role` as a deprecated alias so entries created by earlier builds of
+this fork keep working.
 
 A GitHub Action runs every Monday: it clones the tip of core's `dev`, reapplies
 the patch, regenerates `custom_components/aws_s3/` and opens a pull request if
@@ -56,10 +60,11 @@ scripts/release.sh --dry-run
 ```
 
 To update the patch itself, edit the branch `aws_s3-default-credentials` on
-`txtmode/core`, then:
+`txtmode/core` (two commits on top of `dev`), then:
 
 ```sh
-git format-patch -1 --no-signature --stdout > patches/0001-aws_s3-use-default-aws-credentials.patch
+# in the core checkout, on that branch
+git format-patch -2 --no-signature --no-stat -o ~/git/ha-aws-s3-backup/patches/
 scripts/sync.sh --core ~/git/home-assistant-core
 ```
 

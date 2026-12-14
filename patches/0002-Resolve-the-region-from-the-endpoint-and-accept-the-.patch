@@ -1,0 +1,370 @@
+From 2bcabbca36fe30c02c92f86215f38cb2dffc1733 Mon Sep 17 00:00:00 2001
+From: txtmode <agusti.rivero@neptune-software.com>
+Date: Mon, 14 Dec 2026 09:39:28 +0100
+Subject: [PATCH 2/2] Resolve the region from the endpoint and accept the old
+ key name
+
+The region was left to botocore, which on an EC2 or ECS instance means a
+metadata service round trip before the first request can be signed, and a
+NoRegionError that failed setup when that lookup was unavailable.
+
+Derive the region from the endpoint URL instead, which standard AWS endpoints
+always name, and only fall back to botocore's own resolution for a custom
+endpoint. A NoRegionError is then a permanent configuration problem
+(ConfigEntryError), while any other BotoCoreError is treated as a connection
+or provider problem and retried.
+
+The config flow gets the same treatment, so a failure while validating the
+bucket can no longer escape the flow handler as a 500.
+
+Entries created by earlier builds of this fork stored the option as
+'use_iam_role' with no keys. Accept it as a deprecated alias, so upgrading the
+component does not strand them on a KeyError.
+
+diff --git a/homeassistant/components/aws_s3/__init__.py b/homeassistant/components/aws_s3/__init__.py
+index e352ddfa531..a95fd0e1ae9 100644
+--- a/homeassistant/components/aws_s3/__init__.py
++++ b/homeassistant/components/aws_s3/__init__.py
+@@ -6,10 +6,12 @@ from typing import Any, cast
+ from aiobotocore.config import AioConfig
+ from aiobotocore.session import AioSession
+ from botocore.exceptions import (
++    BotoCoreError,
+     ClientError,
+     ConnectionError,
+     CredentialRetrievalError,
+     NoCredentialsError,
++    NoRegionError,
+     ParamValidationError,
+     PartialCredentialsError,
+ )
+@@ -23,12 +25,11 @@ from .const import (
+     CONF_BUCKET,
+     CONF_ENDPOINT_URL,
+     CONF_SECRET_ACCESS_KEY,
+-    CONF_USE_DEFAULT_CREDENTIALS,
+     DATA_BACKUP_AGENT_LISTENERS,
+     DOMAIN,
+ )
+ from .coordinator import S3ConfigEntry, S3DataUpdateCoordinator
+-from .helpers import is_transient_error
++from .helpers import is_transient_error, region_from_endpoint, use_default_credentials
+ 
+ _PLATFORMS = (Platform.SENSOR,)
+ 
+@@ -39,14 +40,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: S3ConfigEntry) -> None:
+     """Set up S3 from a config entry."""
+ 
+     data = cast(dict, entry.data)
++    default_credentials = use_default_credentials(data)
+     try:
+         session = AioSession()
+         client_kwargs: dict[str, Any] = {
+             "endpoint_url": data.get(CONF_ENDPOINT_URL),
+             "config": AioConfig(warm_up_loader_caches=True),
+         }
++        # The endpoint normally names the region, so no metadata lookup is
++        # needed to sign the requests
++        if region := region_from_endpoint(data.get(CONF_ENDPOINT_URL)):
++            client_kwargs["region_name"] = region
+         # Passing no keys lets botocore resolve the credentials itself
+-        if not data.get(CONF_USE_DEFAULT_CREDENTIALS, False):
++        if not default_credentials:
+             client_kwargs["aws_secret_access_key"] = data[CONF_SECRET_ACCESS_KEY]
+             client_kwargs["aws_access_key_id"] = data[CONF_ACCESS_KEY_ID]
+         # pylint: disable-next=unnecessary-dunder-call
+@@ -72,7 +78,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: S3ConfigEntry) -> None:
+             translation_key="invalid_credentials",
+         ) from err
+     except NoCredentialsError as err:
+-        if data.get(CONF_USE_DEFAULT_CREDENTIALS, False):
++        if default_credentials:
+             # An empty chain in this mode usually means a metadata endpoint
+             # that is temporarily unreachable, so retry rather than give up
+             raise ConfigEntryNotReady(
+@@ -101,6 +107,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: S3ConfigEntry) -> None:
+                 translation_key="invalid_bucket_name",
+             ) from err
+         raise
++    except NoRegionError as err:
++        # No region in the endpoint URL, the environment or the metadata
++        # service: the requests cannot be signed and nothing about it is
++        # temporary, so retrying setup would never succeed
++        raise ConfigEntryError(
++            translation_domain=DOMAIN,
++            translation_key="invalid_endpoint_url",
++        ) from err
+     except ValueError as err:
+         raise ConfigEntryError(
+             translation_domain=DOMAIN,
+@@ -111,6 +125,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: S3ConfigEntry) -> None:
+             translation_domain=DOMAIN,
+             translation_key="cannot_connect",
+         ) from err
++    except BotoCoreError as err:
++        # Anything else botocore raises while building the client is a
++        # connection or provider problem, not a reason to disable the agent
++        raise ConfigEntryNotReady(
++            translation_domain=DOMAIN,
++            translation_key="cannot_connect",
++        ) from err
+ 
+     coordinator = S3DataUpdateCoordinator(
+         hass,
+diff --git a/homeassistant/components/aws_s3/config_flow.py b/homeassistant/components/aws_s3/config_flow.py
+index 126424d2c52..6f477842ae9 100644
+--- a/homeassistant/components/aws_s3/config_flow.py
++++ b/homeassistant/components/aws_s3/config_flow.py
+@@ -6,10 +6,12 @@ from urllib.parse import urlparse
+ from aiobotocore.config import AioConfig
+ from aiobotocore.session import AioSession
+ from botocore.exceptions import (
++    BotoCoreError,
+     ClientError,
+     ConnectionError,
+     CredentialRetrievalError,
+     NoCredentialsError,
++    NoRegionError,
+     ParamValidationError,
+     PartialCredentialsError,
+ )
+@@ -37,7 +39,7 @@ from .const import (
+     DESCRIPTION_BOTO3_DOCS_URL,
+     DOMAIN,
+ )
+-from .helpers import is_transient_error
++from .helpers import is_transient_error, region_from_endpoint
+ 
+ STEP_USER_DATA_SCHEMA = probatio.Schema(
+     {
+@@ -96,6 +98,12 @@ class S3ConfigFlow(ConfigFlow, domain=DOMAIN):
+                         "endpoint_url": user_input.get(CONF_ENDPOINT_URL),
+                         "config": AioConfig(warm_up_loader_caches=True),
+                     }
++                    # The endpoint names the region, so validating the bucket
++                    # never depends on a metadata service lookup
++                    if region := region_from_endpoint(
++                        user_input.get(CONF_ENDPOINT_URL)
++                    ):
++                        client_kwargs["region_name"] = region
+                     if not use_default_credentials:
+                         client_kwargs["aws_secret_access_key"] = user_input[
+                             CONF_SECRET_ACCESS_KEY
+@@ -120,7 +128,11 @@ class S3ConfigFlow(ConfigFlow, domain=DOMAIN):
+                         errors[CONF_BUCKET] = "invalid_bucket_name"
+                 except ValueError:
+                     errors[CONF_ENDPOINT_URL] = "invalid_endpoint_url"
+-                except ConnectionError:
++                except ConnectionError, NoRegionError:
++                    errors[CONF_ENDPOINT_URL] = "cannot_connect"
++                except BotoCoreError:
++                    # Any other botocore failure is a connection or provider
++                    # problem: report it instead of letting the flow 500
+                     errors[CONF_ENDPOINT_URL] = "cannot_connect"
+                 else:
+                     data = dict(user_input)
+diff --git a/homeassistant/components/aws_s3/const.py b/homeassistant/components/aws_s3/const.py
+index 4badd2a4852..21b21b1bb65 100644
+--- a/homeassistant/components/aws_s3/const.py
++++ b/homeassistant/components/aws_s3/const.py
+@@ -12,6 +12,9 @@ CONF_SECRET_ACCESS_KEY = "secret_access_key"
+ CONF_ENDPOINT_URL = "endpoint_url"
+ CONF_BUCKET = "bucket"
+ CONF_USE_DEFAULT_CREDENTIALS = "use_default_credentials"
++# Deprecated: earlier builds of this fork called the option `use_iam_role`, so
++# entries created by them still carry this key. Setup accepts it as an alias.
++CONF_USE_IAM_ROLE = "use_iam_role"
+ 
+ AWS_DOMAIN = "amazonaws.com"
+ DEFAULT_ENDPOINT_URL = f"https://s3.eu-central-1.{AWS_DOMAIN}/"
+diff --git a/homeassistant/components/aws_s3/helpers.py b/homeassistant/components/aws_s3/helpers.py
+index 752368df77b..c0d7bad074b 100644
+--- a/homeassistant/components/aws_s3/helpers.py
++++ b/homeassistant/components/aws_s3/helpers.py
+@@ -2,6 +2,8 @@
+ 
+ import json
+ import logging
++import re
++from collections.abc import Mapping
+ from typing import Any
+ 
+ from aiobotocore.client import AioBaseClient as S3Client
+@@ -9,11 +11,44 @@ from botocore.exceptions import ClientError
+ 
+ from homeassistant.components.backup import AgentBackup
+ 
++from .const import CONF_USE_DEFAULT_CREDENTIALS, CONF_USE_IAM_ROLE
++
+ _LOGGER = logging.getLogger(__name__)
+ 
+ # ClientError codes that only concern a single metadata file
+ _SKIPPABLE_ERROR_CODES = frozenset({"404", "InvalidObjectState", "NoSuchKey"})
+ 
++# Standard endpoints name the region, including the dualstack and FIPS variants
++_S3_ENDPOINT_REGION_RE = re.compile(
++    r"s3[.\-](?:dualstack[.\-]|fips[.\-])?([a-z]{2}-[a-z\-]+-\d+)\.amazonaws\.com"
++)
++
++
++def region_from_endpoint(endpoint_url: str | None) -> str | None:
++    """Return the region named by an S3 endpoint URL, if there is one.
++
++    Signing a request needs a region. Without one, botocore falls back to the
++    environment and then to the instance metadata service, which is an extra
++    round trip that can fail on an instance whose role is otherwise readable,
++    and is avoidable whenever the endpoint URL already names the region.
++    """
++    if not endpoint_url:
++        return None
++    if match := _S3_ENDPOINT_REGION_RE.search(endpoint_url):
++        return match.group(1)
++    return None
++
++
++def use_default_credentials(data: Mapping[str, Any]) -> bool:
++    """Return whether the entry lets botocore resolve the credentials itself.
++
++    Entries created by earlier builds of this fork stored `use_iam_role` for
++    the same option, so it is accepted as a deprecated alias.
++    """
++    return bool(
++        data.get(CONF_USE_DEFAULT_CREDENTIALS, data.get(CONF_USE_IAM_ROLE, False))
++    )
++
+ # Error codes of failures that are worth retrying
+ _TRANSIENT_ERROR_CODES = frozenset(
+     {
+diff --git a/tests/components/aws_s3/const.py b/tests/components/aws_s3/const.py
+index 801f7f5451d..afa5900c26c 100644
+--- a/tests/components/aws_s3/const.py
++++ b/tests/components/aws_s3/const.py
+@@ -6,6 +6,7 @@ from homeassistant.components.aws_s3.const import (
+     CONF_ENDPOINT_URL,
+     CONF_SECRET_ACCESS_KEY,
+     CONF_USE_DEFAULT_CREDENTIALS,
++    CONF_USE_IAM_ROLE,
+ )
+ from homeassistant.const import CONF_PREFIX
+ 
+@@ -34,3 +35,11 @@ USER_INPUT_DEFAULT_CREDENTIALS = {
+     **CONFIG_ENTRY_DATA_DEFAULT_CREDENTIALS,
+     CONF_PREFIX: "",
+ }
++
++# What an entry created by an earlier build of this fork looks like: the option
++# was called `use_iam_role` and the credential fields were dropped
++CONFIG_ENTRY_DATA_LEGACY_IAM_ROLE = {
++    CONF_USE_IAM_ROLE: True,
++    CONF_ENDPOINT_URL: "https://s3.eu-south-1.amazonaws.com",
++    CONF_BUCKET: "test",
++}
+diff --git a/tests/components/aws_s3/test_config_flow.py b/tests/components/aws_s3/test_config_flow.py
+index 41cde0fa108..f3f08f13829 100644
+--- a/tests/components/aws_s3/test_config_flow.py
++++ b/tests/components/aws_s3/test_config_flow.py
+@@ -4,10 +4,12 @@ from typing import Any
+ from unittest.mock import AsyncMock, patch
+ 
+ from botocore.exceptions import (
++    BotoCoreError,
+     ClientError,
+     CredentialRetrievalError,
+     EndpointConnectionError,
+     NoCredentialsError,
++    NoRegionError,
+     ParamValidationError,
+     PartialCredentialsError,
+ )
+@@ -103,6 +105,8 @@ async def test_flow(
+         result = await _async_start_flow(hass, user_input)
+ 
+         assert patched_create_client.call_args.kwargs["config"].warm_up_loader_caches
++        # The endpoint names the region, so botocore never has to look it up
++        assert patched_create_client.call_args.kwargs["region_name"] == "eu-south-1"
+ 
+     assert result["type"] is FlowResultType.CREATE_ENTRY
+     assert result["title"] == expected_title
+@@ -149,6 +153,7 @@ async def test_flow_default_credentials(
+     # validated with the same identity the entry will use later
+     assert "aws_access_key_id" not in patched_create_client.call_args.kwargs
+     assert "aws_secret_access_key" not in patched_create_client.call_args.kwargs
++    assert patched_create_client.call_args.kwargs["region_name"] == "eu-south-1"
+ 
+     assert result["type"] is FlowResultType.CREATE_ENTRY
+     assert result["title"] == expected_title
+@@ -215,6 +220,8 @@ async def test_flow_missing_credentials(
+             EndpointConnectionError(endpoint_url="http://example.com"),
+             {CONF_ENDPOINT_URL: "cannot_connect"},
+         ),
++        (NoRegionError(), {CONF_ENDPOINT_URL: "cannot_connect"}),
++        (BotoCoreError(), {CONF_ENDPOINT_URL: "cannot_connect"}),
+     ],
+ )
+ async def test_flow_create_client_errors(
+diff --git a/tests/components/aws_s3/test_init.py b/tests/components/aws_s3/test_init.py
+index b1068f91bf2..70c81701f62 100644
+--- a/tests/components/aws_s3/test_init.py
++++ b/tests/components/aws_s3/test_init.py
+@@ -3,10 +3,12 @@
+ from unittest.mock import AsyncMock, patch
+ 
+ from botocore.exceptions import (
++    BotoCoreError,
+     ClientError,
+     CredentialRetrievalError,
+     EndpointConnectionError,
+     NoCredentialsError,
++    NoRegionError,
+     ParamValidationError,
+     PartialCredentialsError,
+ )
+@@ -22,7 +24,11 @@ from homeassistant.config_entries import ConfigEntryState
+ from homeassistant.core import HomeAssistant
+ 
+ from . import setup_integration
+-from .const import CONFIG_ENTRY_DATA, CONFIG_ENTRY_DATA_DEFAULT_CREDENTIALS
++from .const import (
++    CONFIG_ENTRY_DATA,
++    CONFIG_ENTRY_DATA_DEFAULT_CREDENTIALS,
++    CONFIG_ENTRY_DATA_LEGACY_IAM_ROLE,
++)
+ 
+ 
+ async def test_load_unload_config_entry(
+@@ -55,6 +61,8 @@ async def test_load_unload_config_entry(
+             ConfigEntryState.SETUP_ERROR,
+         ),
+         (ValueError(), ConfigEntryState.SETUP_ERROR),
++        (NoRegionError(), ConfigEntryState.SETUP_ERROR),
++        (BotoCoreError(), ConfigEntryState.SETUP_RETRY),
+         (NoCredentialsError(), ConfigEntryState.SETUP_ERROR),
+         (
+             PartialCredentialsError(provider="env", cred_var="AWS_SECRET_ACCESS_KEY"),
+@@ -106,6 +114,8 @@ async def test_setup_entry_create_client_errors(
+     ("entry_data", "expected_credentials"),
+     [
+         (CONFIG_ENTRY_DATA_DEFAULT_CREDENTIALS, {}),
++        # Entries created before the option was renamed must keep working
++        (CONFIG_ENTRY_DATA_LEGACY_IAM_ROLE, {}),
+         (
+             CONFIG_ENTRY_DATA,
+             {
+@@ -114,7 +124,7 @@ async def test_setup_entry_create_client_errors(
+             },
+         ),
+     ],
+-    ids=["default_credentials", "static_keys"],
++    ids=["default_credentials", "legacy_iam_role", "static_keys"],
+ )
+ async def test_setup_entry_passes_expected_credentials(
+     hass: HomeAssistant,
+@@ -140,6 +150,8 @@ async def test_setup_entry_passes_expected_credentials(
+         if key.startswith("aws_")
+     }
+     assert credentials == expected_credentials
++    # The region comes from the endpoint URL, not from a metadata lookup
++    assert create_client.call_args.kwargs["region_name"] == "eu-south-1"
+ 
+ 
+ @pytest.mark.parametrize(

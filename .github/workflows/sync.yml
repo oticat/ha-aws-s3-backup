@@ -73,9 +73,9 @@ jobs:
               echo "$output"
               echo '```'
               echo
-              echo "Rebase \`txtmode/core\` onto \`dev\`, then regenerate the patch with"
-              echo "\`git format-patch -1 --no-signature --stdout > patches/$(basename "$patch")\`"
-              echo "and run \`scripts/sync.sh\`."
+              echo "Rebase \`txtmode/core\` onto \`dev\`, then regenerate the patches with"
+              echo "\`git format-patch -2 --no-signature --no-stat -o patches/\` and run"
+              echo "\`scripts/sync.sh\`."
             } > "$RUNNER_TEMP/issue.md"
             title="aws_s3 patch no longer applies to home-assistant/core dev"
             existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
